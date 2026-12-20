@@ -38,6 +38,9 @@ yarn-error.log*
 .*
 !.gitignore
 !.env.example
+# CI 配置和 git 属性文件必须能被提交（.* 会把 .github 整个忽略掉）
+!.github/
+!.gitattributes
 
 # vercel
 .vercel

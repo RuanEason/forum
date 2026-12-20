@@ -3,6 +3,8 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   /* config options here */
   reactCompiler: true,
+  // 输出独立产物：CI 构建后只需上传 .next/standalone，服务器无需 node_modules
+  output: "standalone",
   serverExternalPackages: ["@ffmpeg-installer/ffmpeg"],
 
   allowedDevOrigins: ["192.168.10.21", "100.123.230.22"],
