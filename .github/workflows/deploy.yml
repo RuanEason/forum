@@ -1,0 +1,124 @@
+name: Build & Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# 同一时间只允许一个部署任务，避免两次部署互相踩
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "22"
+  NEXT_TELEMETRY_DISABLED: "1"
+  # 构建期会内联进浏览器代码的公开变量，必须在 CI 里提供
+  NEXT_PUBLIC_CDN_DOMAIN: ${{ vars.NEXT_PUBLIC_CDN_DOMAIN }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: 校验构建期变量
+        run: |
+          if [ -z "${NEXT_PUBLIC_CDN_DOMAIN:-}" ]; then
+            echo "✗ 缺少 NEXT_PUBLIC_CDN_DOMAIN。请在仓库 Settings → Secrets and variables → Actions → Variables 里添加"
+            exit 1
+          fi
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 恢复 Turbopack 构建缓存
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: next-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            next-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
+            next-${{ runner.os }}-
+
+      - name: 构建
+        run: npm run build
+
+      - name: 组装 standalone 产物
+        run: |
+          set -euo pipefail
+          # public 已被文件追踪带进 standalone，这里用 /. 形式合并内容，避免套娃成 public/public
+          mkdir -p .next/standalone/public
+          cp -a public/. .next/standalone/public/
+          mkdir -p .next/standalone/.next/static
+          cp -a .next/static/. .next/standalone/.next/static/
+
+          test -f .next/standalone/server.js
+          test -f .next/standalone/.next/BUILD_ID
+
+          # 原生依赖必须跟着产物走，否则服务器上运行即崩
+          find .next/standalone -name 'libquery_engine*.so.node' | grep -q . || {
+            echo "✗ standalone 里没有 Prisma 查询引擎"; exit 1; }
+          find .next/standalone -name 'libvips*.so*' | grep -q . || {
+            echo "✗ standalone 里没有 sharp/libvips"; exit 1; }
+
+          du -sh .next/standalone
+
+      - name: 打包
+        run: tar -C .next/standalone -czf release.tar.gz .
+
+      - name: 留存产物（可回滚）
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ github.sha }}
+          path: release.tar.gz
+          retention-days: 7
+
+      - name: 配置 SSH
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "${SSH_PORT:-22}" -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: 上传产物到服务器
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          TARBALL: /tmp/forum-${{ github.sha }}.tar.gz
+        run: |
+          set -euo pipefail
+          scp -P "${SSH_PORT:-22}" -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes \
+            release.tar.gz "${SSH_USER}@${SSH_HOST}:${TARBALL}"
+
+      - name: 服务器上解包并重启
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          DEPLOY_DIR: ${{ secrets.DEPLOY_PATH }}
+          APP_NAME: forum
+          TARBALL: /tmp/forum-${{ github.sha }}.tar.gz
+        run: |
+          set -euo pipefail
+          ssh -p "${SSH_PORT:-22}" -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes \
+            "${SSH_USER}@${SSH_HOST}" \
+            "DEPLOY_DIR='${DEPLOY_DIR}' APP_NAME='${APP_NAME}' TARBALL='${TARBALL}' bash -s" \
+            < scripts/remote-deploy.sh

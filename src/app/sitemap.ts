@@ -3,6 +3,12 @@ import { prisma } from '@/lib/prisma';
 import { resolveSiteOrigin } from "@/lib/site-url";
 
 /**
+ * sitemap 依赖数据库查询，必须在请求时生成。
+ * 若在构建期预渲染，CI（无数据库访问）构建会直接失败。
+ */
+export const dynamic = "force-dynamic";
+
+/**
  * 动态生成网站 Sitemap
  *
  * 本文件为搜索引擎爬虫提供站点地图，包含以下内容：

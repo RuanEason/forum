@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { AlertTriangle, RotateCw, X } from "lucide-react";
 import {
   cancelNavigation,
@@ -76,32 +76,46 @@ const PREFETCH_HEADER_KEYS = [
 const FULLSCREEN_TASK_LABELS = new Set(["initial-screen", "document", "navigation", "route-data"]);
 
 /**
+ * 是否为开发环境。
+ *
+ * 开发模式下 Turbopack 首次编译一个路由动辄十几秒（本机实测首页冷启动约 27s），
+ * 用生产环境的超时阈值会把「正在编译」误判成「加载失败」，
+ * 所以这里按环境放宽，生产环境仍保持原来的严格程度。
+ */
+const IS_DEV = process.env.NODE_ENV === "development";
+
+/**
  * 导航任务的最长存活时间（同时也是遮罩的最长展示时间）。
  *
- * 超过该时间仍未切换到新路由，就认定这次换页失败：
- * 立即收起遮罩、弹出「加载失败，请重试」，并撤销这次导航。
- * 之所以要撤销而不是继续等：Next 的跳转一旦发起就收不回来，
- * 如果只是收起遮罩，用户稍后会毫无预兆地跳到那个页面，体验非常奇怪。
- * 撤销后浏览器会直接丢弃迟到的 RSC 响应，页面保持原样。
+ * 超过该时间仍未切换到新路由，就收起遮罩并提示用户这次换页没有按时完成。
+ *
+ * 注意（Next 16 适配）：这里的跳转是真正的 `router.push`，
+ * Next 的路由请求一旦发起就无法真正撤销（历史版本的「作废导航」依赖
+ * 直接改写 history，而 Next 16 不再把外部 history 改动当作路由切换，
+ * 那条路已经走不通了）。因此超时只作为 UI 兜底：
+ * 迟到的 RSC 响应仍然会让页面正常切换过去，路由变更时的
+ * routeKey effect 会自动把提示清掉。
  */
-const NAVIGATION_TIMEOUT_MS = 12000;
+const NAVIGATION_TIMEOUT_MS = IS_DEV ? 60000 : 12000;
 
 /**
  * 「路由首屏数据」任务的最长存活时间。
  * 数据请求万一悬挂（网络长时间无响应），遮罩不能一直挡着内容，
  * 超时后自动放行，让页面自己显示错误态。
  */
-const ROUTE_DATA_FAILSAFE_MS = 12000;
+const ROUTE_DATA_FAILSAFE_MS = IS_DEV ? 60000 : 12000;
 
 /**
- * 超时之后的「硬拦截」窗口。
+ * 超时之后的「短时硬拦截」窗口。
  *
- * 遮罩收起之后，那些已经被 Next 排进队列、来不及撤销的跳转可能仍在路上，
- * 这段时间内一律拒绝新的导航意图，避免页面在用户点了别的东西之后才突然跳走。
- * 窗口结束后自动解除（用户刷新、继续浏览都不受影响），
- * 因此点击被吞掉时，最多只会影响这 60 秒。
+ * 遮罩收起之后，那次还没落地的跳转可能稍后才生效：
+ * 这段时间内拒绝新的导航意图，避免页面在用户点了别的东西之后才突然跳走。
+ * 窗口结束后自动解除，用户刷新、继续浏览都不受影响。
+ *
+ * Next 16 下跳转是真实路由请求、最终一定会落地，
+ * 因此这里只保留一个很短的保护窗口，不再把用户锁住一分钟。
  */
-export const NAVIGATION_BLOCK_WINDOW_MS = 60000;
+export const NAVIGATION_BLOCK_WINDOW_MS = 10000;
 
 /** 超时提示的状态。 */
 type NavigationNotice =
@@ -257,6 +271,7 @@ function countFullScreenTasks(tasks: Map<number, string>): number {
 
 export function PageLoadProgressProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const routeKey = pathname ?? "";
 
   const [pendingCount, setPendingCount] = useState(0);
@@ -582,14 +597,17 @@ export function PageLoadProgressProvider({ children }: { children: React.ReactNo
   /**
    * 真正执行一次程序化跳转。
    *
-   * 与 Next 的软导航等价（地址栏先更新、再由客户端路由渲染），
-   * 但多了一层准入：超时作废过的导航、以及票据被撤销的导航都不会落地。
-   * 页面里的 router.push 统一被拦截到 `dsh:route-change` 事件上处理，
-   * 这样即使调用方是个延时回调，也不会出现「遮罩已经消失才跳走」。
+   * 这里必须走 Next 自己的 `router.push` / `router.replace`：
+   * 直接改写 `window.history` 在 Next 16 里只会同步地址栏，
+   * 不会触发路由数据请求和渲染，表现为「URL 变了、页面还是旧的，最后弹加载失败」。
+   * （Next 中该路径的源码注释也写明了：外部改动 history 属于不受支持的情况。）
+   *
+   * 遮罩、超时提示仍然由本层统一负责：先登记导航意图拉起遮罩，
+   * 再交给路由执行；真正切换完成后由 routeKey 对应的 effect 收尾。
    */
   const runProgrammaticNavigation = useCallback((href: string, mode: "push" | "replace") => {
     if (readLoadingState() === "hard") {
-      // 上一次导航已经超时作废，不再允许在用户不知情的情况下跳走。
+      // 上一次导航刚超时，短时拦截窗口内不再抢跑，避免页面突然跳走。
       return;
     }
     const token = issueNavigationTicket();
@@ -604,11 +622,11 @@ export function PageLoadProgressProvider({ children }: { children: React.ReactNo
     }
 
     if (mode === "replace") {
-      window.history.replaceState(null, "", href);
+      router.replace(href);
     } else {
-      window.history.pushState(null, "", href);
+      router.push(href);
     }
-  }, [beginNavigationIntent]);
+  }, [beginNavigationIntent, router]);
 
   const push = useCallback((href: string) => runProgrammaticNavigation(href, "push"), [runProgrammaticNavigation]);
   const replace = useCallback((href: string) => runProgrammaticNavigation(href, "replace"), [runProgrammaticNavigation]);
@@ -1155,9 +1173,9 @@ function PageFullscreenLoadingOverlay({
           </div>
           <h2 className="mt-4 text-base font-semibold text-slate-900">加载失败，请重试</h2>
           <p className="mt-2 text-sm leading-6 text-slate-500">
-            网络似乎不太稳定，页面没有加载出来。
+            网络似乎不太稳定，页面没有及时加载出来。
             <br />
-            这次跳转已经取消，页面停在原处。
+            这次跳转可能稍后才生效，也可以点重试。
           </p>
           <div className="mt-6 flex items-center justify-center gap-3">
             <button
