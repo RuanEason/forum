@@ -56,7 +56,11 @@ const nextConfig: NextConfig = {
           },
           {
             key: 'Content-Security-Policy',
-            value: "default-src 'self'; img-src 'self' data: blob: https://*.githubusercontent.com https://cdn.zyg2024.top https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; connect-src 'self' https:; font-src 'self' data:; media-src 'self' blob: https://cdn.zyg2024.top; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests;"
+            // 注意：不要加 upgrade-insecure-requests。
+            // 通过 http://IP:3000 直接访问时，浏览器会把 CSS/JS/图片请求全部升级为 https，
+            // 而该端口没有 HTTPS，导致整页样式和脚本加载失败（只剩 HTML 骨架）。
+            // 正式环境走 Nginx 的 HTTPS 域名后，由 HSTS + Nginx 的 http→https 跳转保证强制 HTTPS。
+            value: "default-src 'self'; img-src 'self' data: blob: https://*.githubusercontent.com https://cdn.zyg2024.top https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; connect-src 'self' https:; font-src 'self' data:; media-src 'self' blob: https://cdn.zyg2024.top; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';"
           }
         ],
       },
