@@ -51,6 +51,10 @@ jobs:
             next-${{ runner.os }}-
 
       - name: 构建
+        env:
+          # CI 里没有 .env：给 PrismaClient 一个占位连接串，让它在收集页面数据时能成功实例化。
+          # 构建期不连库（sitemap 已改为请求时生成），这个值只在 CI 的构建进程里存在。
+          DATABASE_URL: mysql://ci:ci@127.0.0.1:3306/forum
         run: npm run build
 
       - name: 组装 standalone 产物
