@@ -30,6 +30,7 @@ function parseCooldownSeconds(value: unknown): number {
 
 export default function SignUpForm({ redirectPath }: SignUpFormProps) {
   const [email, setEmail] = useState("");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [code, setCode] = useState("");
@@ -131,6 +132,7 @@ export default function SignUpForm({ redirectPath }: SignUpFormProps) {
         },
         body: JSON.stringify({
           email: normalizedEmail,
+          username: username.trim().toLowerCase() || undefined,
           password,
           code: code.trim(),
         }),
@@ -192,6 +194,16 @@ export default function SignUpForm({ redirectPath }: SignUpFormProps) {
               placeholder="请输入您的邮箱"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+            />
+            <Input
+              id="username"
+              name="username"
+              label="登录名（可选）"
+              type="text"
+              autoComplete="username"
+              placeholder="小写字母/数字/下划线，留空则按邮箱自动生成"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
             />
             <div>
               <label htmlFor="code" className="block text-sm font-medium text-gray-700 mb-1">

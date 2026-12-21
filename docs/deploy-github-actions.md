@@ -110,7 +110,12 @@ ssh root@服务器 "DEPLOY_DIR=/www/wwwroot/forum TARBALL=/tmp/release-<sha>.tar
 ## 四、注意事项
 
 1. **只有 `NEXT_PUBLIC_*` 需要在 CI 里**（构建期内联），其余变量走服务器 `.env`
-2. **数据库结构变更**不在 CI 里跑：`prisma db push` 需要能连到服务器本地 MySQL
-   - 临时办法：`ssh -L 3306:127.0.0.1:3306 root@服务器`，本地执行 `npx prisma db push`
+2. **数据库迁移已纳入发布流程**：`scripts/remote-deploy.sh` 会在**停止旧进程之前**，用产物包里的
+   `prisma/` 目录执行 `npx --yes prisma@5.10.2 migrate deploy`（服务器上没有 prisma CLI，用 npx 临时拉取）。
+   迁移失败会直接中止部署，旧版本仍在线。
+   - 迁移必须是**纯增量**的（新增表 / 可空列 / 带默认值的列），才能保证「先迁移、后换代码」期间旧代码照常工作
+   - 需要跳过迁移时（例如紧急回滚）：通过环境变量 `SKIP_DB_MIGRATE=1` 传给远端脚本
+   - 迁移历史用 `prisma migrate` 维护，**不要再用 `prisma db push` 直接推生产**
+   - 本地临时连库的方法：`ssh -L 3306:127.0.0.1:3306 root@服务器`
 3. 服务器上仍然没有 `node_modules`，所以 `next start` 用不了，只能用 `server.js`
 4. 产物体积约 150–200MB（含 Prisma 引擎、sharp/libvips、ffmpeg 静态二进制）

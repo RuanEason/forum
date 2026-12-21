@@ -59,7 +59,7 @@ export default function SignInForm({ redirectPath, presentation = "page" }: Sign
       });
 
       if (result?.error) {
-        setError("登录失败，请检查邮箱和密码");
+        setError("登录失败，请检查邮箱/登录名和密码");
         return;
       }
 
@@ -100,11 +100,11 @@ export default function SignInForm({ redirectPath, presentation = "page" }: Sign
           <Input
             id={isModal ? "modal-email" : "email"}
             name="email"
-            label="邮箱地址"
-            type="email"
-            autoComplete="email"
+            label="邮箱或登录名"
+            type="text"
+            autoComplete="username"
             required
-            placeholder="请输入您的邮箱"
+            placeholder="请输入邮箱或登录名"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
           />

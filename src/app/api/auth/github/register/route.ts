@@ -5,6 +5,7 @@ import { createSessionToken, setSessionCookie } from "@/lib/auth-session";
 import { buildLoginUser } from "@/lib/login-user";
 import { GITHUB_PENDING_COOKIE, readPendingGitHubLogin } from "@/lib/github";
 import { toCompleteProfilePath } from "@/lib/auth-redirect";
+import { provisionNewUser } from "@/lib/user-provisioning";
 const MAX_NAME_LENGTH = 50;
 
 type RegisterBody = {
@@ -65,14 +66,27 @@ export async function POST(request: NextRequest) {
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
-    const user = await prisma.user.create({
-      data: {
+
+    // 创建用户 + 分配 uid / username / 默认用户组（同一事务）
+    const user = await prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({
+        data: {
+          email: pending.email,
+          password: hashedPassword,
+          githubUserId: pending.githubUserId,
+          name: finalName,
+          avatar: pending.avatar,
+        },
+      });
+
+      await provisionNewUser(tx, {
+        userId: created.id,
         email: pending.email,
-        password: hashedPassword,
-        githubUserId: pending.githubUserId,
         name: finalName,
-        avatar: pending.avatar,
-      },
+        preferredUsername: null,
+      });
+
+      return created;
     });
 
     const loginUser = await buildLoginUser(user.id);

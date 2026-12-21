@@ -216,13 +216,15 @@ export async function seedRbacCatalog(
     permissionsToGrant += toAdd.length;
     permissionsToRevoke += toRemove.length;
 
-    if (dryRun || !existing) {
+    // 注意：这里必须用 groupId（刚创建出来的组也有 id），不能用 existing ——
+    // existing 在「本轮新建的组」上是 null，会导致新建的组永远拿不到授权。
+    if (dryRun || !groupId) {
       continue;
     }
 
     if (toAdd.length > 0) {
       await db.groupPermission.createMany({
-        data: toAdd.map((permissionKey) => ({ groupId: existing.id, permissionKey })),
+        data: toAdd.map((permissionKey) => ({ groupId, permissionKey })),
         skipDuplicates: true,
       });
       permissionsGranted += toAdd.length;
@@ -230,7 +232,7 @@ export async function seedRbacCatalog(
 
     if (toRemove.length > 0) {
       await db.groupPermission.deleteMany({
-        where: { groupId: existing.id, permissionKey: { in: toRemove } },
+        where: { groupId, permissionKey: { in: toRemove } },
       });
       permissionsRevoked += toRemove.length;
     }

@@ -28,6 +28,38 @@ if [ "$NODE_MAJOR" -lt 20 ]; then
   exit 1
 fi
 
+# ── 数据库迁移：必须早于「停止旧进程」执行 ──────────────────────────────
+# 迁移是纯增量的，旧版代码可以继续运行；若迁移失败则中止部署，旧进程保持在线。
+# 迁移文件取自本次产物包（服务器上没有 prisma CLI，用 npx 临时拉取）。
+if [ "${SKIP_DB_MIGRATE:-0}" != "1" ]; then
+  echo "==> 应用数据库迁移（prisma migrate deploy）"
+
+  MIGRATE_DIR="$(mktemp -d)"
+  if ! tar -xzf "$TARBALL" -C "$MIGRATE_DIR" ./prisma; then
+    echo "✗ 无法从产物包中取出 prisma 目录，已中止部署（旧版本仍在运行）"
+    rm -rf "$MIGRATE_DIR"
+    exit 1
+  fi
+
+  set +u
+  set -a
+  # shellcheck disable=SC1090
+  . "$ENV_FILE"
+  set +a
+  set -u
+
+  if ! (cd "$MIGRATE_DIR" && npx --yes prisma@5.10.2 migrate deploy --schema "$MIGRATE_DIR/prisma/schema.prisma"); then
+    echo "✗ 数据库迁移失败，已中止部署（旧版本仍在运行）"
+    rm -rf "$MIGRATE_DIR"
+    exit 1
+  fi
+
+  rm -rf "$MIGRATE_DIR"
+  echo "✓ 数据库迁移完成"
+else
+  echo "⚠ 已通过 SKIP_DB_MIGRATE=1 跳过数据库迁移"
+fi
+
 mkdir -p "$DEPLOY_DIR"
 
 # 先停再换文件：避免服务半途中读到被删的 chunk

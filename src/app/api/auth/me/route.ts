@@ -27,6 +27,11 @@ export async function GET() {
         experience: true,
         role: true,
         banned: true,
+        bannedUntil: true,
+        mutedUntil: true,
+        username: true,
+        permissionsVersion: true,
+        passwordChangeRequired: true,
         sessionVersion: true,
         deletionRequestedAt: true,
         deletionScheduledAt: true,
@@ -40,6 +45,10 @@ export async function GET() {
     return NextResponse.json({
       ...user,
       level: getUserLevel(user.experience),
+      // 由用户组与用户级覆盖解析出的有效权限；`["*"]` 表示超级管理员。
+      permissions: auth.user.permissions ?? [],
+      groups: auth.user.groups ?? [],
+      primaryGroup: auth.user.primaryGroup ?? null,
     });
   } catch (error) {
     console.error("Fetch user error:", error);

@@ -7,6 +7,12 @@ import { getUserLevel, rewardDailyLoginExperience } from "@/lib/experience";
 import { findGitHubLinkedLoginUser } from "@/lib/github-auth";
 import type { GitHubIdentity } from "@/lib/github";
 import {
+  loadRbacForUser,
+  resolveRbacFromSelection,
+  rbacUserSelect,
+  type RbacSelection,
+} from "@/lib/rbac-server";
+import {
   clearLoginFailureCounters,
   getClientIpFromHeaders,
   getLoginRateLimitState,
@@ -50,24 +56,26 @@ export const authOptions: any = {
         password: { label: "Password", type: "password" }
       },
       async authorize(credentials, request) {
-        const email = typeof credentials?.email === "string"
-          ? normalizeEmail(credentials.email)
+        // 登录标识可以是邮箱，也可以是登录名（username）。
+        // 含 "@" 的一律按邮箱处理，否则按登录名查（登录名本身不允许含 @）。
+        const identifier = typeof credentials?.email === "string"
+          ? credentials.email.trim().toLowerCase()
           : "";
         const password = typeof credentials?.password === "string"
           ? credentials.password
           : "";
         const ip = getClientIpFromHeaders(request.headers);
 
-        if (!email || !password) {
+        if (!identifier || !password) {
           return null;
         }
 
-        const user = await prisma.user.findUnique({
-          where: { email },
-        });
+        const user = identifier.includes("@")
+          ? await prisma.user.findUnique({ where: { email: normalizeEmail(identifier) } })
+          : await prisma.user.findUnique({ where: { username: identifier } });
 
         const rateLimit = await getLoginRateLimitState({
-          email,
+          email: identifier,
           userId: user?.id,
           ip,
         });
@@ -77,7 +85,7 @@ export const authOptions: any = {
 
         if (!user || !user.password) {
           try {
-            await recordLoginFailure({ email, userId: user?.id, ip });
+            await recordLoginFailure({ email: identifier, userId: user?.id, ip });
           } catch (error) {
             console.error("Record login failure failed:", error);
           }
@@ -88,7 +96,7 @@ export const authOptions: any = {
 
         if (!isPasswordValid) {
           try {
-            await recordLoginFailure({ email, userId: user.id, ip });
+            await recordLoginFailure({ email: identifier, userId: user.id, ip });
           } catch (error) {
             console.error("Record login failure failed:", error);
           }
@@ -101,7 +109,7 @@ export const authOptions: any = {
         }
 
         try {
-          await clearLoginFailureCounters({ email, userId: user.id, ip });
+          await clearLoginFailureCounters({ email: identifier, userId: user.id, ip });
         } catch (error) {
           console.error("Clear login failure counters failed:", error);
         }
@@ -195,6 +203,20 @@ export const authOptions: any = {
         token.coverImage = user.coverImage;
         token.experience = user.experience;
         token.level = user.level;
+
+        // 登录时解析一次有效权限（用户组并集 + 用户级覆盖）。
+        try {
+          const rbac = user.id ? await loadRbacForUser(user.id) : null;
+          if (rbac) {
+            token.permissions = rbac.permissions;
+            token.groups = rbac.groups;
+            token.primaryGroup = rbac.primaryGroup;
+            token.username = rbac.username;
+            token.permissionsVersion = rbac.permissionsVersion;
+          }
+        } catch (error) {
+          console.error("Resolve RBAC on sign-in failed:", error);
+        }
       }
 
       if (!user && token.sub) {
@@ -214,6 +236,7 @@ export const authOptions: any = {
             showUserData: true,
             coverImage: true,
             experience: true,
+            ...rbacUserSelect,
           },
         });
 
@@ -239,6 +262,18 @@ export const authOptions: any = {
           token.coverImage = existingUser.coverImage;
           token.experience = existingUser.experience;
           token.level = getUserLevel(existingUser.experience);
+
+          // 每次请求都按数据库里的最新组/覆盖重算权限（与 role 的刷新方式一致）。
+          try {
+            const rbac = resolveRbacFromSelection(existingUser as RbacSelection);
+            token.permissions = rbac.permissions;
+            token.groups = rbac.groups;
+            token.primaryGroup = rbac.primaryGroup;
+            token.username = rbac.username;
+            token.permissionsVersion = rbac.permissionsVersion;
+          } catch (error) {
+            console.error("Resolve RBAC on refresh failed:", error);
+          }
         }
       }
 
@@ -260,6 +295,11 @@ export const authOptions: any = {
         session.user.coverImage = token.coverImage as string;
         session.user.experience = token.experience as number;
         session.user.level = token.level as number;
+        session.user.permissions = (token.permissions as string[] | undefined) ?? [];
+        session.user.groups = (token.groups as string[] | undefined) ?? [];
+        session.user.primaryGroup = (token.primaryGroup as string | null | undefined) ?? null;
+        session.user.username = (token.username as string | null | undefined) ?? null;
+        session.user.permissionsVersion = (token.permissionsVersion as number | undefined) ?? 0;
       }
       return session;
     }
