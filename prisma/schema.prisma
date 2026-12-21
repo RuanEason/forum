@@ -22,9 +22,21 @@ model User {
   wechatUnionId String?      @unique
   password     String?
   name         String?
-  role         String        @default("user") // user or admin
+  username     String?       @unique @db.VarChar(32) // 唯一登录名（小写），可与邮箱并列作为登录凭证
+  uid          Int?          @unique // Linux 风格数字 UID，由分配器赋值
+  role         String        @default("user") // 主用户组镜像：user / moderator / admin / super_admin
   banned       Boolean       @default(false)
+  banReason    String?       @db.VarChar(500)
+  bannedAt     DateTime?
+  bannedUntil  DateTime? // 为空表示永久封禁
+  bannedById   String?
+  mutedUntil   DateTime? // 禁言（只读）到期时间，为空表示未禁言
+  passwordChangeRequired Boolean @default(false)
+  primaryGroupId String?
+  primaryGroup   UserGroup?  @relation("UserPrimaryGroup", fields: [primaryGroupId], references: [id], onDelete: SetNull)
+  permissionsVersion Int     @default(0)
   sessionVersion Int         @default(0)
+  @@index([primaryGroupId])
   deletionRequestedAt DateTime?
   deletionScheduledAt DateTime?
   avatar       String?
@@ -66,8 +78,144 @@ model User {
   emailChangeTokens    EmailChangeToken[]
   securityEvents       SecurityEvent[]
   hiddenCustomEmojis   HiddenCustomEmoji[]
+  groupMemberships     UserGroupMember[]
+  ownedGroups          UserGroup[]        @relation("GroupOwner")
+  permissionOverrides  UserPermissionOverride[]
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
+}
+
+/// 用户组：Linux 语义的角色载体（主组 + 附加组）。
+model UserGroup {
+  id          String   @id @default(cuid())
+  gid         Int?     @unique // Linux 风格数字 GID，由分配器赋值
+  slug        String   @unique @db.VarChar(64) // 稳定标识：root / admin / moderator / user / 自定义
+  name        String   @db.VarChar(64)
+  description String?  @db.VarChar(255)
+  color       String?  @db.VarChar(32)
+  legacyRole  String?  @db.VarChar(32) // 镜像到 User.role 的值
+  isSystem    Boolean  @default(false) // 系统组：不可删除，slug / gid 不可改
+  isDefault   Boolean  @default(false) // 新注册用户自动加入
+  wildcard    Boolean  @default(false) // 持有全部权限（仅 root）；不可被 DENY 覆盖回收
+  priority    Int      @default(100) // 数值越小优先级越高
+  ownerId     String? // 组所有者，可管理本组成员
+  owner       User?    @relation("GroupOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  permissions GroupPermission[]
+  members     UserGroupMember[]
+  primaryUsers User[]  @relation("UserPrimaryGroup")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([priority])
+  @@index([ownerId])
+  @@map("user_groups")
+}
+
+/// 权限定义表：内容由 src/lib/permissions.ts 的注册表种子化。
+model Permission {
+  key         String  @id @db.VarChar(96) // namespace.action
+  namespace   String  @db.VarChar(32)
+  action      String  @db.VarChar(64)
+  label       String  @db.VarChar(96)
+  description String? @db.VarChar(255)
+  isDangerous Boolean @default(false)
+  sortOrder   Int     @default(0)
+  groups      GroupPermission[]
+  overrides   UserPermissionOverride[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([namespace, sortOrder])
+  @@map("permissions")
+}
+
+/// 组 → 权限 的授权关系。
+model GroupPermission {
+  groupId       String
+  group         UserGroup  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  permissionKey String     @db.VarChar(96)
+  permission    Permission @relation(fields: [permissionKey], references: [key], onDelete: Cascade)
+  createdAt     DateTime   @default(now())
+
+  @@id([groupId, permissionKey])
+  @@index([permissionKey])
+  @@map("group_permissions")
+}
+
+/// 用户 → 组 的成员关系（附加组）；主组记录在 User.primaryGroupId。
+model UserGroupMember {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  groupId     String
+  group       UserGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  isOwner     Boolean   @default(false) // 组管理员（gpasswd -A）
+  expiresAt   DateTime? // 成员有效期（usermod -e）
+  grantedById String?
+  createdAt   DateTime  @default(now())
+
+  @@unique([userId, groupId])
+  @@index([groupId, expiresAt])
+  @@index([userId])
+  @@map("user_group_members")
+}
+
+/// 权限覆盖效果：DENY 优先于 ALLOW（Windows ACL 语义）。
+enum PermissionEffect {
+  ALLOW
+  DENY
+}
+
+/// 用户级权限覆盖，用于临时授权或临时回收。
+model UserPermissionOverride {
+  id            String           @id @default(cuid())
+  userId        String
+  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permissionKey String           @db.VarChar(96)
+  permission    Permission       @relation(fields: [permissionKey], references: [key], onDelete: Cascade)
+  effect        PermissionEffect
+  reason        String?          @db.VarChar(255)
+  expiresAt     DateTime?
+  grantedById   String?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  @@unique([userId, permissionKey])
+  @@index([userId])
+  @@index([permissionKey])
+  @@map("user_permission_overrides")
+}
+
+enum AuditResult {
+  SUCCESS
+  DENIED
+  ERROR
+}
+
+/// 特权操作审计日志。
+model AuditLog {
+  id          String      @id @default(cuid())
+  actorId     String?
+  actorName   String?     @db.VarChar(64)
+  actorGroups String?     @db.VarChar(255) // 快照，操作者被删除后仍可读
+  action      String      @db.VarChar(64) // user.ban / group.create ...
+  targetType  String?     @db.VarChar(32)
+  targetId    String?     @db.VarChar(64)
+  targetLabel String?     @db.VarChar(191)
+  result      AuditResult @default(SUCCESS)
+  reason      String?     @db.VarChar(500)
+  before      Json?
+  after       Json?
+  ipAddress   String?     @db.VarChar(64)
+  userAgent   String?     @db.Text
+  metadata    Json?
+  createdAt   DateTime    @default(now())
+
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@index([targetType, targetId, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
 }
 
 model HiddenCustomEmoji {

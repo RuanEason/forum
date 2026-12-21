@@ -6,6 +6,54 @@ import { getAuthPageRedirectPath, toSignInPath } from "@/lib/auth-redirect";
 const AUTH_PAGES = new Set(["/auth/signin", "/auth/signup"]);
 const COMPLETE_PROFILE_PATH = "/auth/complete-profile";
 
+/** 首次初始化页面：空库时全站重定向到这里。 */
+const SETUP_PATH = "/setup";
+
+/**
+ * 初始化状态缓存。
+ *
+ * middleware 运行在 Edge 运行时，无法直接使用 Prisma 查库，
+ * 因此通过同源 fetch 调用 `/api/setup`（该路由被 matcher 排除，不会递归）。
+ *
+ * 「已初始化完成」是单向状态，一旦为真就永久缓存，之后每个页面请求
+ * 只做一次布尔判断，不产生任何网络或数据库开销。
+ *
+ * 「仍需初始化」**不缓存**：该状态只存在于首次部署后的很短窗口内，
+ * 且必须在 root 创建成功后**立即**放开全站——否则用户刚点完「初始化」，
+ * 跳到 /admin 时还会被弹回已经 404 的 /setup。
+ */
+let setupCompleted = false;
+
+async function isSetupRequired(request: NextRequest): Promise<boolean> {
+  if (setupCompleted) {
+    return false;
+  }
+
+  try {
+    const response = await fetch(new URL("/api/setup", request.url), {
+      cache: "no-store",
+      headers: { "x-setup-probe": "1" },
+    });
+
+    if (!response.ok) {
+      // 探测失败时不做重定向，避免把整站导向初始化页。
+      return false;
+    }
+
+    const data = (await response.json()) as { required?: unknown };
+    const required = Boolean(data.required);
+
+    if (!required) {
+      setupCompleted = true;
+    }
+
+    return required;
+  } catch (error) {
+    console.error("Setup probe failed in middleware:", error);
+    return false;
+  }
+}
+
 const SESSION_COOKIE_PREFIXES = [
   "next-auth.session-token",
   "__Secure-next-auth.session-token",
@@ -57,8 +105,15 @@ function redirectToSignIn(request: NextRequest): NextResponse {
 }
 
 export default withAuth(
-  function middleware(request) {
+  async function middleware(request) {
     const { pathname, searchParams } = request.nextUrl;
+
+    // ── 首次初始化闸门 ──────────────────────────────────
+    // 数据库为空（没有任何用户）时，除 /setup 外的所有页面都重定向到初始化页。
+    if (pathname !== SETUP_PATH && (await isSetupRequired(request))) {
+      return NextResponse.redirect(new URL(SETUP_PATH, request.url));
+    }
+
     const isAuthPage = AUTH_PAGES.has(pathname);
     const isCompleteProfilePage = pathname === COMPLETE_PROFILE_PATH;
     const token = request.nextauth.token;

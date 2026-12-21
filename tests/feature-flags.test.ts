@@ -12,6 +12,8 @@ test("feature flags are disabled when no environment value is provided", () => {
     permissionDbAuthorization: false,
     cursorPagination: false,
     mediaCleanup: false,
+    // 视频上传是「默认开启、显式关闭」的开关，未配置时保持历史行为
+    videoUpload: true,
   });
 });
 
@@ -35,5 +37,6 @@ test("feature flags can be enabled independently per environment", () => {
     permissionDbAuthorization: true,
     cursorPagination: false,
     mediaCleanup: true,
+    videoUpload: true,
   });
 });

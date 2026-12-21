@@ -7,7 +7,9 @@
     "build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "tsx --test tests/",
     "test:mentions": "tsx --test tests/mentions.test.ts",
+    "rbac:backfill": "tsx scripts/backfill-rbac.ts",
     "mentions:backfill": "tsx scripts/backfill-mentions.ts"
   },
   "dependencies": {
