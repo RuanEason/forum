@@ -26,7 +26,8 @@ import type { HomeTopic } from "@/types/topic";
 import type { Components } from "react-markdown";
 import { CUSTOM_EMOJI_RENDER_SIZE, isCustomEmojiUrl } from "@/lib/emoji";
 import { isInternalUserLink } from "@/lib/markdown";
-import { isAdminRole } from "@/lib/roles";
+import { can } from "@/lib/authz-client";
+import { PERMISSIONS } from "@/lib/permissions";
 import { Eye, MessageCircle, Play, Plus } from "lucide-react";
 
 const LEVEL_THRESHOLDS = [50, 200, 800, 1500, 3000, 6666] as const;
@@ -530,8 +531,12 @@ export default function HomeContent({
                             <PostListMoreMenu
                               postId={post.id}
                               pinned={post.pinned || false}
-                              canDelete={session?.user?.id === post.author.id}
-                              canPin={isAdminRole(session?.user?.role)}
+                              canDelete={
+                                session?.user?.id === post.author.id
+                                  ? can(session, PERMISSIONS.POST_DELETE_OWN)
+                                  : can(session, PERMISSIONS.POST_DELETE_ANY)
+                              }
+                              canPin={can(session, PERMISSIONS.POST_PIN)}
                               onDelete={handleDeletePost}
                               onPinnedChange={handlePinnedChange}
                             />

@@ -73,7 +73,7 @@ npx next build     通过，静态页面 88/88 生成
 - `TEST_REDIS_URL`：测试专用 Redis，禁止复用生产实例。
 - `HEALTHCHECK_SECRET`：内部健康检查密钥，不得返回给客户端。
 - `CRON_SECRET`：内部定时任务密钥，不得暴露到前端。
-- `FEATURE_PERMISSION_DB_AUTHORIZATION`：权限数据库实时校验开关，默认关闭。
+- `FEATURE_PERMISSION_DB_AUTHORIZATION`：权限数据库实时校验开关；阶段 2 起 `.env.example` 中已设为开启，回滚时可显式关闭。
 - `FEATURE_CURSOR_PAGINATION`：分页迁移开关，默认关闭。
 - `FEATURE_MEDIA_CLEANUP`：媒体清理任务开关，默认关闭。
 
@@ -98,4 +98,4 @@ npx next build     通过，静态页面 88/88 生成
 - `cursorPagination` ← `FEATURE_CURSOR_PAGINATION`
 - `mediaCleanup` ← `FEATURE_MEDIA_CLEANUP`
 
-所有开关在未配置或值不明确时保持关闭；本节点不把开关接入节点 1、3、4 的业务逻辑。
+所有开关在未配置或值不明确时保持关闭。`permissionDbAuthorization` 在阶段 2 已接入鉴权路径（见 `src/lib/server-auth.ts` 的 `hasUserPermission`），其余开关仍未接入。

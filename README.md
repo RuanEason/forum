@@ -31,7 +31,7 @@
 - 发帖页隐藏「发视频」入口，历史视频草稿会自动回落到文本模式
 - **已有的视频帖、视频播放、弹幕、个人封面视频全部不受影响**
 
-其余开关（`FEATURE_PERMISSION_DB_AUTHORIZATION`、`FEATURE_CURSOR_PAGINATION`、`FEATURE_MEDIA_CLEANUP`）默认关闭，属于增量灰度开关，与视频上传的默认值语义不同。
+`FEATURE_PERMISSION_DB_AUTHORIZATION` 已随 RBAC 阶段 2 在 `.env.example` 中设为开启（权限判定改读用户组 / 用户级覆盖解析出的有效权限）；如需回滚到旧的按角色判断，把它显式设为 `false` 即可。其余开关（`FEATURE_CURSOR_PAGINATION`、`FEATURE_MEDIA_CLEANUP`）仍默认关闭，属于增量灰度开关。
 
 ## 功能概览
 

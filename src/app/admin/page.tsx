@@ -5,6 +5,8 @@ import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { format } from "date-fns";
 import { isAdminRole } from "@/lib/roles";
+import { can } from "@/lib/authz-client";
+import { PERMISSIONS, hasPermission } from "@/lib/permissions";
 import { usePageLoadProgress } from "@/components/PageLoadProgressProvider";
 
 interface User {
@@ -86,18 +88,18 @@ export default function AdminPanel() {
     }
   }, [activeTab]);
 
-  const checkServerForAdminRole = useCallback(async () => {
+  const checkServerForAdminAccess = useCallback(async () => {
     try {
       const response = await fetch("/api/auth/me");
       if (response.ok) {
         const userData = await response.json();
-        if (isAdminRole(userData.role)) {
-          // 如果服务器上的角色是管理员，更新会话并允许访问
+        // 服务端按数据库重算的有效权限，比 JWT 里的快照更新。
+        if (hasPermission(userData.permissions ?? [], PERMISSIONS.ADMIN_ACCESS)) {
           void fetchData(activeTab, 1, false);
           return;
         }
       }
-      // 如果服务器上的角色也不是管理员，重定向到首页
+      // 服务端也没有后台权限，回首页
       navigatePush("/");
     } catch (error) {
       console.error("检查管理员权限时出错:", error);
@@ -109,15 +111,15 @@ export default function AdminPanel() {
     if (status === "unauthenticated") {
       navigatePush("/auth/signin");
     } else if (status === "authenticated" && session?.user) {
-      // 首先检查会话中的角色
-      if (isAdminRole(session.user.role)) {
+      // 先看会话里的权限快照
+      if (can(session, PERMISSIONS.ADMIN_ACCESS)) {
         void fetchData(activeTab, 1, false);
       } else {
-        // 如果会话中的角色不是管理员，检查服务器上的最新信息
-        void checkServerForAdminRole();
+        // 快照里没有，再问一次服务端（权限可能刚刚被授予）
+        void checkServerForAdminAccess();
       }
     }
-  }, [status, session, navigatePush, fetchData, checkServerForAdminRole, activeTab]);
+  }, [status, session, navigatePush, fetchData, checkServerForAdminAccess, activeTab]);
 
   const handleBanUser = async (userId: string, banned: boolean) => {
     try {
@@ -160,6 +162,16 @@ export default function AdminPanel() {
       alert("Network error");
     }
   };
+
+  /**
+   * 是否可以对目标用户执行封禁 / 解封。
+   *
+   * 与服务端 `canManageUser` 对齐：需要 `user.ban`；
+   * 目标是管理员时还需要 `user.ban.admin`（仅超级管理员持有）。
+   */
+  const canBanUser = (targetRole: string) =>
+    can(session, PERMISSIONS.USER_BAN)
+    && (!isAdminRole(targetRole) || can(session, PERMISSIONS.USER_BAN_ADMIN));
 
   if (status === "loading" || loading) {
     return <div className="min-h-screen flex items-center justify-center">Loading...</div>;
@@ -268,7 +280,7 @@ export default function AdminPanel() {
                           </span>
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                          {!isAdminRole(user.role) && (
+                          {canBanUser(user.role) && (
                             <button
                               onClick={() => handleBanUser(user.id, !user.banned)}
                               className={`${

@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCommentsPage } from "@/lib/post";
-import { getCurrentUser, requireActiveUser, isAdminRole } from "@/lib/server-auth";
+import { getCurrentUser, requireActiveUser, requirePostingPermission } from "@/lib/server-auth";
+import { PERMISSIONS } from "@/lib/permissions";
+import { canDeleteComment } from "@/lib/content-authz";
 import {
   DEFAULT_LIST_PAGE_SIZE,
   InvalidCursorError,
@@ -111,7 +113,7 @@ function buildCommentContent(content: string, imageUrls: string[]): string {
  */
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireActiveUser();
+    const auth = await requirePostingPermission(PERMISSIONS.COMMENT_CREATE);
 
     if (!auth.ok) {
       return auth.response;
@@ -319,7 +321,7 @@ export async function DELETE(request: NextRequest) {
     }
 
     // Only author or admin can delete
-    if (comment.authorId !== auth.user.id && !isAdminRole(auth.user.role)) {
+    if (!canDeleteComment(auth.user, comment)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

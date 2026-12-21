@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { requireSessionUser } from "@/app/api/app/_shared/auth";
+import { requirePostingSessionUser } from "@/app/api/app/_shared/auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import {
   MAX_ATTACHMENT_COUNT,
@@ -20,7 +21,7 @@ type StsRequestBody = {
 
 export async function POST(request: Request) {
   try {
-    const auth = await requireSessionUser();
+    const auth = await requirePostingSessionUser(PERMISSIONS.UPLOAD_CREATE);
     if (!auth.ok) {
       return auth.response;
     }

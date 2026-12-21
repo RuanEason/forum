@@ -2,9 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { rewardActionExperience } from "@/lib/experience";
 import { createUserNotificationIfEnabled } from "@/lib/user-notifications";
-import { getSessionUser, requireSessionUser } from "@/app/api/app/_shared/auth";
+import { getSessionUser, requirePostingSessionUser, requireSessionUser } from "@/app/api/app/_shared/auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { linkMarkdownMentions } from "@/lib/mentions";
-import { isAdminRole } from "@/lib/server-auth";
+import { canDeleteComment } from "@/lib/content-authz";
 import { getCommentsPage } from "@/lib/post";
 import { toPublicUser } from "@/lib/public-user";
 import {
@@ -100,7 +101,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireSessionUser();
+    const auth = await requirePostingSessionUser(PERMISSIONS.COMMENT_CREATE);
     if (!auth.ok) {
       return auth.response;
     }
@@ -287,7 +288,7 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: "Comment not found" }, { status: 404 });
     }
 
-    if (comment.authorId !== sessionUser.id && !isAdminRole(sessionUser.role)) {
+    if (!canDeleteComment(sessionUser, comment)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

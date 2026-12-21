@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireActiveUser } from "@/lib/server-auth";
+import { canPinComment } from "@/lib/content-authz";
 
 /**
  * POST /api/pin/comment
@@ -10,7 +11,7 @@ import { requireActiveUser } from "@/lib/server-auth";
  * - commentId: string - 评论 ID
  * - pinned: boolean - 是否置顶
  *
- * 权限: 仅帖子作者可操作
+ * 权限: 帖子作者天然可置顶自己帖内的评论；其他人需要 `comment.pin` 权限。
  */
 export async function POST(request: Request) {
   try {
@@ -18,21 +19,20 @@ export async function POST(request: Request) {
     if (!auth.ok) {
       return auth.response;
     }
-    const session = { user: { id: auth.user.id } };
-
-    if (!session?.user) {
-      return NextResponse.json(
-        { error: "请先登录" },
-        { status: 401 }
-      );
-    }
 
     const body = await request.json();
     const { commentId, pinned } = body;
 
-    if (!commentId) {
+    if (!commentId || typeof commentId !== "string") {
       return NextResponse.json(
         { error: "缺少评论 ID" },
+        { status: 400 }
+      );
+    }
+
+    if (typeof pinned !== "boolean") {
+      return NextResponse.json(
+        { error: "pinned 必须是布尔值" },
         { status: 400 }
       );
     }
@@ -52,10 +52,10 @@ export async function POST(request: Request) {
       );
     }
 
-    // 只有帖子作者可以置顶评论
-    if (comment.post.authorId !== auth.user.id) {
+    // 帖子作者天然可操作；其他人需要 comment.pin 权限
+    if (!canPinComment(auth.user, comment.post.authorId)) {
       return NextResponse.json(
-        { error: "无权执行此操作，仅帖子作者可置顶评论" },
+        { error: "无权执行此操作" },
         { status: 403 }
       );
     }

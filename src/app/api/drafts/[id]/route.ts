@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { deleteDraft, getDraftById, updateDraft } from "@/lib/draft";
 import { requireSessionUser } from "@/app/api/app/_shared/auth";
 import type { PostStyleConfig } from "@/types/post-style";
-import { isAdminRole } from "@/lib/server-auth";
+import { canSetAnnouncement } from "@/lib/content-authz";
 
 export async function GET(
   _request: NextRequest,
@@ -81,7 +81,7 @@ export async function PATCH(
     if (rawAnnouncement !== undefined && typeof rawAnnouncement !== "boolean") {
       return NextResponse.json({ error: "isAnnouncement must be a boolean" }, { status: 400 });
     }
-    if (rawAnnouncement !== undefined && !isAdminRole(user.role)) {
+    if (rawAnnouncement === true && !canSetAnnouncement(user)) {
       return NextResponse.json(
         { error: "Only administrators can manage forum announcements" },
         { status: 403 },

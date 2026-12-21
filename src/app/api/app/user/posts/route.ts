@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser } from "@/app/api/app/_shared/auth";
 import { getRichTextSummary, parseRichTextDocument } from "@/lib/rich-text/content";
-import { isAdminRole } from "@/lib/server-auth";
+import { hasUserPermission } from "@/lib/server-auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { toPublicUser } from "@/lib/public-user";
 import {
   DEFAULT_PAGE,
@@ -39,14 +40,17 @@ export async function GET(request: NextRequest) {
     }
 
     const isSelf = sessionUser?.id === userId;
-    const isAdmin = sessionUser ? isAdminRole(sessionUser.role) : false;
-    if ((targetUser.banned || targetUser.deletionRequestedAt) && !isSelf && !isAdmin) {
+    // 具备 user.view 的人可以越过封禁状态、并看到他人的非公开帖子。
+    const canViewRestricted = sessionUser
+      ? hasUserPermission(sessionUser, PERMISSIONS.USER_VIEW)
+      : false;
+    if ((targetUser.banned || targetUser.deletionRequestedAt) && !isSelf && !canViewRestricted) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
     const where = {
       authorId: userId,
-      ...(isSelf || isAdmin ? {} : { visibility: "PUBLIC" as const }),
+      ...(isSelf || canViewRestricted ? {} : { visibility: "PUBLIC" as const }),
       deletedAt: null,
       author: { deletionRequestedAt: null },
     };

@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { createPost, updatePost, getPostsPage } from "@/lib/post";
 import { prisma } from "@/lib/prisma";
 import {
@@ -15,7 +15,13 @@ import {
 } from "@/lib/rich-text/content";
 import { renderRichTextHtml } from "@/lib/rich-text/server";
 import { linkMarkdownMentions, linkRichTextMentions } from "@/lib/mentions";
-import { getCurrentUser, isAdminRole, requireActiveUser } from "@/lib/server-auth";
+import { getCurrentUser, requireActiveUser, requirePostingPermission } from "@/lib/server-auth";
+import { PERMISSIONS } from "@/lib/permissions";
+import {
+  canDeletePost,
+  canEditPost,
+  canSetAnnouncement,
+} from "@/lib/content-authz";
 import {
   DEFAULT_LIST_PAGE_SIZE,
   InvalidCursorError,
@@ -143,7 +149,7 @@ export async function GET(request: NextRequest) {
  */
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireActiveUser();
+    const auth = await requirePostingPermission(PERMISSIONS.POST_CREATE);
 
     if (!auth.ok) {
       return auth.response;
@@ -231,7 +237,7 @@ export async function POST(request: NextRequest) {
     if (isAnnouncement !== undefined && typeof isAnnouncement !== "boolean") {
       return NextResponse.json({ error: "isAnnouncement must be a boolean" }, { status: 400 });
     }
-    if (isAnnouncement !== undefined && !isAdminRole(auth.user.role)) {
+    if (isAnnouncement !== undefined && !canSetAnnouncement(auth.user)) {
       return NextResponse.json(
         { error: "Only administrators can manage forum announcements" },
         { status: 403 },
@@ -633,15 +639,15 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: "Post not found" }, { status: 404 });
     }
 
-    // 鍙湁浣滆€呮垨绠＄悊鍛樻墠鑳界紪杈戝笘瀛?
-    if (existingPost.authorId !== auth.user.id && !isAdminRole(auth.user.role)) {
+    // 作者可编辑自己的帖子；编辑他人帖子需要 post.edit.any
+    if (!canEditPost(auth.user, existingPost)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     if (isAnnouncement !== undefined && typeof isAnnouncement !== "boolean") {
       return NextResponse.json({ error: "isAnnouncement must be a boolean" }, { status: 400 });
     }
-    if (isAnnouncement !== undefined && !isAdminRole(auth.user.role)) {
+    if (isAnnouncement !== undefined && !canSetAnnouncement(auth.user)) {
       return NextResponse.json(
         { error: "Only administrators can manage forum announcements" },
         { status: 403 },
@@ -805,8 +811,8 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: "Post not found" }, { status: 404 });
     }
 
-    // 鍙湁浣滆€呮垨绠＄悊鍛樻墠鑳藉垹闄ゅ笘瀛?
-    if (existingPost.authorId !== auth.user.id && !isAdminRole(auth.user.role)) {
+    // 作者可删除自己的帖子；删除他人帖子需要 post.delete.any
+    if (!canDeletePost(auth.user, existingPost)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

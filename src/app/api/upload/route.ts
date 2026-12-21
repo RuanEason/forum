@@ -3,7 +3,8 @@ import { v4 as uuidv4 } from "uuid";
 import sharp from "sharp";
 import { uploadToCOS } from "@/lib/cos";
 import { prisma } from "@/lib/prisma";
-import { requireActiveUser } from "@/lib/server-auth";
+import { requirePostingPermission } from "@/lib/server-auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { enqueueMediaCleanupTask } from "@/lib/media-cleanup";
 
 // Maximum file size: 10MB
@@ -27,7 +28,7 @@ const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp
  * ```
  */
 export async function POST(request: Request) {
-  const auth = await requireActiveUser();
+  const auth = await requirePostingPermission(PERMISSIONS.UPLOAD_CREATE);
 
   if (!auth.ok) {
     return auth.response;

@@ -2,7 +2,9 @@ import { notFound } from "next/navigation";
 import DevToolsDashboard from "./DevToolsDashboard";
 import { getDevToolboxState, isDevToolboxEnabled } from "@/lib/dev-toolbox";
 import { devToolScenarios } from "@/lib/dev-tools/registry";
-import { getCurrentUser, isAdminRole } from "@/lib/server-auth";
+import { getCurrentUser, hasUserPermission } from "@/lib/server-auth";
+import { PERMISSIONS } from "@/lib/permissions";
+import { isUserBanned } from "@/lib/ban";
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +14,11 @@ export default async function DevToolsPage() {
   }
 
   const user = await getCurrentUser();
-  if (!user || user.banned || !isAdminRole(user.role)) {
+  if (
+    !user
+    || isUserBanned(user)
+    || !hasUserPermission(user, PERMISSIONS.SYSTEM_DEVTOOLS_USE)
+  ) {
     notFound();
   }
 

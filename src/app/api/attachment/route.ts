@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { enqueueMediaCleanupTaskFromUrl } from "@/lib/media-cleanup";
-import { isAdminRole, requireActiveUser } from "@/lib/server-auth";
+import { requireActiveUser } from "@/lib/server-auth";
+import { canDeleteAttachment } from "@/lib/content-authz";
 
 export async function DELETE(request: NextRequest) {
   try {
@@ -30,7 +31,7 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: "Attachment not found" }, { status: 404 });
     }
 
-    if (attachment.post.authorId !== auth.user.id && !isAdminRole(auth.user.role)) {
+    if (!canDeleteAttachment(auth.user, attachment.post.authorId)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

@@ -3,7 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { getUserLevel } from "@/lib/experience";
 import { getSessionUser } from "@/app/api/app/_shared/auth";
 import { getJoinedDays, getTrimmedParam } from "@/app/api/app/_shared/user";
-import { isAdminRole } from "@/lib/server-auth";
+import { hasUserPermission } from "@/lib/server-auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { toPublicUser } from "@/lib/public-user";
 
 export async function GET(request: NextRequest) {
@@ -42,9 +43,12 @@ export async function GET(request: NextRequest) {
     }
 
     const isSelf = sessionUser?.id === user.id;
-    const isAdmin = sessionUser ? isAdminRole(sessionUser.role) : false;
+    // 具备 user.view 的人（管理员 / 版主）可以越过封禁与注销状态看到用户资料。
+    const canViewRestrictedUser = sessionUser
+      ? hasUserPermission(sessionUser, PERMISSIONS.USER_VIEW)
+      : false;
 
-    if ((user.banned || user.deletionRequestedAt) && !isSelf && !isAdmin) {
+    if ((user.banned || user.deletionRequestedAt) && !isSelf && !canViewRestrictedUser) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 

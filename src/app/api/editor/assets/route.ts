@@ -2,7 +2,8 @@ import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getCOSPublicUrl, uploadToCOS } from "@/lib/cos";
 import { prisma } from "@/lib/prisma";
-import { requireActiveUser } from "@/lib/server-auth";
+import { requireActiveUser, requirePostingPermission } from "@/lib/server-auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { enqueueMediaCleanupTask } from "@/lib/media-cleanup";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -122,7 +123,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireActiveUser();
+  const auth = await requirePostingPermission(PERMISSIONS.UPLOAD_CREATE);
   if (!auth.ok) {
     return auth.response;
   }

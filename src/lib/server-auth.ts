@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { isAdminRole, isSuperAdminRole } from "@/lib/roles";
 import { isFeatureEnabled } from "@/lib/feature-flags";
 import { isUserBanned, isUserMuted } from "@/lib/ban";
-import { hasPermission, type PermissionKey, PERMISSIONS } from "@/lib/permissions";
+import { hasPermission, type PermissionKey, PERMISSIONS, ADMIN_DENIED_PERMISSIONS } from "@/lib/permissions";
 import { resolveRbacFromSelection, rbacUserSelect } from "@/lib/rbac-server";
 
 export { isAdminRole, isSuperAdminRole } from "@/lib/roles";
@@ -83,16 +83,31 @@ export function forbiddenResponse(error = "Forbidden") {
   return createAuthResponse(error, 403);
 }
 
+/**
+ * 判断 actor 能否管理（封禁 / 删除 / 改组……）目标用户。
+ *
+ * 规则：
+ * 1. 不能操作自己 —— 防止管理员自我封禁 / 自我降权后失联；
+ * 2. 目标是管理员时，需要 `user.ban.admin`（仅超级管理员持有），
+ *    等价于 Linux 里普通 sudo 用户不能动其他 sudo 用户。
+ *
+ * 注意：这里只回答「目标在不在我的权限范围内」，
+ * 「我这个动作本身有没有权限」由调用方的 `requirePermission` 负责。
+ *
+ * @param actor - 执行者
+ * @param target - 目标用户
+ * @returns 允许管理时返回 true
+ */
 export function canManageUser(actor: CurrentUser, target: Pick<CurrentUser, "id" | "role">) {
   if (actor.id === target.id) {
     return false;
   }
 
-  if (isAdminRole(target.role) && !isSuperAdminRole(actor.role)) {
-    return false;
+  if (isAdminRole(target.role)) {
+    return hasUserPermission(actor, PERMISSIONS.USER_BAN_ADMIN);
   }
 
-  return isAdminRole(actor.role);
+  return true;
 }
 
 export function isSessionVersionValid(
@@ -224,6 +239,12 @@ const LEGACY_OPEN_PERMISSIONS: ReadonlySet<PermissionKey> = new Set<PermissionKe
 /**
  * 兼容旧行为的权限判定（特性开关关闭时使用）。
  *
+ * 旧语义只有两档：普通用户能做「创作 / 操作自己的内容」，
+ * 管理员能做管理动作；而 `ADMIN_DENIED_PERMISSIONS` 里那几项
+ * （模拟登录、封禁管理员、改组、分配主组、系统设置）连管理员也没有，
+ * 历史上只有 `super_admin` 能做 —— 这里必须保持一致，
+ * 否则回滚开关一关，普通管理员就能封禁其他管理员或给自己提权。
+ *
  * @param role - 角色的镜像字符串
  * @param key - 权限键
  * @returns 旧语义下是否允许
@@ -231,6 +252,10 @@ const LEGACY_OPEN_PERMISSIONS: ReadonlySet<PermissionKey> = new Set<PermissionKe
 export function legacyPermissionAllowed(role: string, key: PermissionKey): boolean {
   if (LEGACY_OPEN_PERMISSIONS.has(key)) {
     return true;
+  }
+
+  if (ADMIN_DENIED_PERMISSIONS.includes(key)) {
+    return isSuperAdminRole(role);
   }
 
   return isAdminRole(role);
@@ -246,7 +271,10 @@ export function legacyPermissionAllowed(role: string, key: PermissionKey): boole
  * @param key - 权限键
  * @returns 是否允许
  */
-export function hasUserPermission(user: CurrentUser, key: PermissionKey): boolean {
+export function hasUserPermission(
+  user: Pick<CurrentUser, "id" | "role"> & { permissions?: string[] | null },
+  key: PermissionKey,
+): boolean {
   if (isFeatureEnabled("permissionDbAuthorization")) {
     return hasPermission(user.permissions ?? [], key);
   }
@@ -262,6 +290,34 @@ export function hasUserPermission(user: CurrentUser, key: PermissionKey): boolea
  */
 export async function requirePermission(key: PermissionKey): Promise<AuthResult> {
   const result = await requireActiveUser();
+
+  if (!result.ok) {
+    return result;
+  }
+
+  if (!hasUserPermission(result.user, key)) {
+    return { ok: false, response: forbiddenResponse() };
+  }
+
+  return result;
+}
+
+/**
+ * 写操作（发帖 / 评论 / 上传）的前置校验：账号有效 + 未禁言 + 具备指定权限。
+ *
+ * 单独一个函数是因为「创作类」写操作同时受两套规则约束：
+ * 禁言是临时性的（不看权限，只看 `mutedUntil`），而权限是长期性的（用户组决定）。
+ *
+ * 特性开关关闭时 `hasUserPermission` 会退回旧语义，
+ * 其中创作类权限对所有人开放，因此翻转开关前这里等价于单纯的 `requirePostingUser`。
+ *
+ * @param key - 创作类权限键（post.create / comment.create / upload.create）
+ * @returns 通过时返回用户
+ * @example
+ * const auth = await requirePostingPermission(PERMISSIONS.POST_CREATE);
+ */
+export async function requirePostingPermission(key: PermissionKey): Promise<AuthResult> {
+  const result = await requirePostingUser();
 
   if (!result.ok) {
     return result;

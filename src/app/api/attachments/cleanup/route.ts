@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { runMediaCleanup } from "@/lib/media-cleanup";
+import { isEqualSecret } from "@/lib/secret-compare";
 
 export async function POST(request: Request) {
-  const expectedSecret = process.env.CRON_SECRET;
-  const providedSecret = request.headers.get("x-cron-secret") || "";
-  if (!expectedSecret || providedSecret !== expectedSecret) {
+  // 恒定时间比较，避免通过响应耗时逐字节猜出 CRON_SECRET。
+  if (!isEqualSecret(process.env.CRON_SECRET, request.headers.get("x-cron-secret"))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

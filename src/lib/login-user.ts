@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { getUserLevel, rewardDailyLoginExperience } from "@/lib/experience";
+import { isUserBanned } from "@/lib/ban";
 
 export type LoginUser = {
   id: string;
@@ -27,7 +28,8 @@ export async function buildLoginUser(userId: string): Promise<LoginUser> {
     throw new Error("User not found after social login");
   }
 
-  if (user.banned || user.deletionRequestedAt) {
+  // 用「有效封禁」而不是裸 `banned` 字段：限时封禁到期后应能重新登录。
+  if (isUserBanned(user) || user.deletionRequestedAt) {
     throw new Error("This account has been disabled");
   }
 
@@ -47,7 +49,7 @@ export async function buildLoginUser(userId: string): Promise<LoginUser> {
     email: user.email ?? null,
     name: user.name ?? null,
     role: user.role,
-    banned: user.banned,
+    banned: isUserBanned(user),
     sessionVersion: user.sessionVersion,
     deletionRequestedAt: user.deletionRequestedAt,
     deletionScheduledAt: user.deletionScheduledAt,

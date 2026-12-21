@@ -2,12 +2,23 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getRichTextSummary, parseRichTextDocument } from "@/lib/rich-text/content";
 import { getMediaCleanupStats } from "@/lib/media-cleanup";
-import { requireAdminUser } from "@/lib/server-auth";
+import { hasUserPermission, requirePermission } from "@/lib/server-auth";
+import { PERMISSIONS } from "@/lib/permissions";
+import { maskEmail } from "@/lib/email-mask";
 import { getPageResult, parseListPageSize, parsePage } from "@/lib/pagination";
 
+/**
+ * 管理后台的数据列表。
+ *
+ * 鉴权：
+ * - 需要 `admin.access` 才能进入（与 `admin/layout.tsx` 的门禁一致）
+ * - 用户列表需要 `user.view`
+ * - 媒体清理统计需要 `media.cleanup.view`
+ * - 邮箱只有 `user.email.view` 才返回原文，否则返回脱敏值
+ */
 export async function GET(request: NextRequest) {
   try {
-    const auth = await requireAdminUser();
+    const auth = await requirePermission(PERMISSIONS.ADMIN_ACCESS);
     if (!auth.ok) {
       return auth.response;
     }
@@ -17,9 +28,16 @@ export async function GET(request: NextRequest) {
     const page = parsePage(searchParams.get("page"));
     const pageSize = parseListPageSize(searchParams.get("pageSize"));
     const skip = (page - 1) * pageSize;
-    const mediaCleanup = await getMediaCleanupStats();
+
+    const canViewEmail = hasUserPermission(auth.user, PERMISSIONS.USER_EMAIL_VIEW);
+    const canViewMediaCleanup = hasUserPermission(auth.user, PERMISSIONS.MEDIA_CLEANUP_VIEW);
+    const mediaCleanup = canViewMediaCleanup ? await getMediaCleanupStats() : null;
 
     if (type === "users") {
+      if (!hasUserPermission(auth.user, PERMISSIONS.USER_VIEW)) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
+
       const [total, users] = await Promise.all([
         prisma.user.count(),
         prisma.user.findMany({
@@ -32,16 +50,26 @@ export async function GET(request: NextRequest) {
             email: true,
             role: true,
             banned: true,
+            bannedUntil: true,
+            mutedUntil: true,
             createdAt: true,
           },
         }),
       ]);
-      const pagination = getPageResult(users, page, pageSize, total);
+
+      const maskedUsers = users.map((user) => ({
+        ...user,
+        email: canViewEmail ? user.email : maskEmail(user.email),
+        emailMasked: !canViewEmail,
+      }));
+
+      const pagination = getPageResult(maskedUsers, page, pageSize, total);
       return NextResponse.json({
         ...pagination,
-        users,
+        users: maskedUsers,
         posts: [],
         mediaCleanup,
+        canViewEmail,
       });
     }
 
@@ -68,8 +96,12 @@ export async function GET(request: NextRequest) {
         },
       }),
     ]);
-    const summarizedPosts = posts.map(({ contentJson, contentFormat, ...post }) => ({
+    const summarizedPosts = posts.map(({ contentJson, contentFormat, author, ...post }) => ({
       ...post,
+      author: {
+        ...author,
+        email: canViewEmail ? author.email : maskEmail(author.email),
+      },
       content: contentFormat === "RICH_TEXT"
         ? getRichTextSummary(parseRichTextDocument(contentJson), 300)
         : post.content,
@@ -81,6 +113,7 @@ export async function GET(request: NextRequest) {
       users: [],
       posts: summarizedPosts,
       mediaCleanup,
+      canViewEmail,
     });
   } catch (error) {
     console.error("Admin data fetch error:", error);

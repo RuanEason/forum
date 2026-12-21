@@ -8,7 +8,8 @@ import {
   issueVideoTemporaryCredential,
 } from "@/lib/video";
 import { isVideoUploadEnabled } from "@/lib/feature-flags";
-import { requireActiveUser } from "@/lib/server-auth";
+import { requirePostingPermission } from "@/lib/server-auth";
+import { PERMISSIONS } from "@/lib/permissions";
 
 type StsRequestBody = {
   fileName?: unknown;
@@ -30,7 +31,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const auth = await requireActiveUser();
+    const auth = await requirePostingPermission(PERMISSIONS.UPLOAD_CREATE);
     if (!auth.ok) {
       return auth.response;
     }

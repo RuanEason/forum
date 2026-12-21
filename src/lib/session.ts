@@ -1,5 +1,5 @@
 import { getSession, signIn } from "next-auth/react";
-import { isAdminRole } from "@/lib/roles";
+import { hasPermission, PERMISSIONS, type PermissionKey } from "@/lib/permissions";
 
 /**
  * 强制刷新用户会话以获取最新的用户信息
@@ -21,19 +21,47 @@ export async function refreshUserSession() {
 }
 
 /**
- * 检查用户是否有管理员权限
- * 这个函数会从服务器获取最新信息而不是依赖缓存的 JWT
+ * 从服务端读取当前用户的有效权限（不依赖可能过期的 JWT 快照）。
+ *
+ * @returns 有效权限键列表；未登录或请求失败时返回空数组
+ */
+export async function fetchServerPermissions(): Promise<string[]> {
+  try {
+    const response = await fetch("/api/auth/me", { cache: "no-store" });
+
+    if (!response.ok) {
+      return [];
+    }
+
+    const userData = await response.json();
+
+    return Array.isArray(userData.permissions) ? userData.permissions : [];
+  } catch (error) {
+    console.error("获取用户权限时出错:", error);
+    return [];
+  }
+}
+
+/**
+ * 检查当前用户是否具备某项权限。
+ *
+ * 与 `checkAdminPermission` 的区别：这里问的是具体权限，
+ * 而不是「是不是管理员」，因此版主与临时授权都能正确命中。
+ *
+ * @param key - 权限键
+ * @returns 具备该权限时返回 true
+ * @example
+ * await checkPermission(PERMISSIONS.ADMIN_ACCESS) // 能否进入后台
+ */
+export async function checkPermission(key: PermissionKey): Promise<boolean> {
+  return hasPermission(await fetchServerPermissions(), key);
+}
+
+/**
+ * 检查用户是否有进入管理后台的权限。
+ *
+ * 这个函数会从服务器获取最新信息而不是依赖缓存的 JWT。
  */
 export async function checkAdminPermission(): Promise<boolean> {
-  try {
-    const response = await fetch("/api/auth/me");
-    if (response.ok) {
-      const userData = await response.json();
-      return isAdminRole(userData.role);
-    }
-    return false;
-  } catch (error) {
-    console.error("检查管理员权限时出错:", error);
-    return false;
-  }
+  return checkPermission(PERMISSIONS.ADMIN_ACCESS);
 }

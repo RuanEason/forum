@@ -13,7 +13,8 @@ import PostComments, { CommentProps } from "@/components/PostComments";
 import VideoPlayer from "@/components/VideoPlayer";
 import PostEditHistory from "@/components/PostEditHistory";
 import { createMarkdownComponents } from "@/lib/markdown-components";
-import { isAdminRole } from "@/lib/roles";
+import { canUser } from "@/lib/authz-client";
+import { PERMISSIONS } from "@/lib/permissions";
 import PostContentImagePreview from "@/components/PostContentImagePreview";
 import AdminBadge from "@/components/AdminBadge";
 
@@ -72,6 +73,8 @@ interface VideoPostDetailProps {
   sessionUser?: {
     id?: string;
     role?: string;
+    /** 有效权限快照；缺失时退回按 role 判断（兼容旧会话）。 */
+    permissions?: string[];
   };
 }
 
@@ -108,9 +111,12 @@ export default function VideoPostDetail({ post, sessionUser }: VideoPostDetailPr
   const canPlayVideo = Boolean(post.video?.hlsMasterUrl);
   const playbackSrc = post.video?.hlsMasterUrl ? toVideoProxyUrl(post.video.hlsMasterUrl) : "";
   const videoMessage = getVideoStatusMessage(post.video?.status);
+  // 作者需要 post.edit.own，其他人需要 post.edit.any
   const canEditPost = Boolean(
     sessionUser?.id
-       && (sessionUser.id === post.author.id || isAdminRole(sessionUser.role)),
+      && (sessionUser.id === post.author.id
+        ? canUser(sessionUser, PERMISSIONS.POST_EDIT_OWN)
+        : canUser(sessionUser, PERMISSIONS.POST_EDIT_ANY)),
   );
   const editablePost = {
     id: post.id,
@@ -219,7 +225,7 @@ export default function VideoPostDetail({ post, sessionUser }: VideoPostDetailPr
               content={post.content}
               createdAt={post.createdAt}
             />
-            {isAdminRole(sessionUser?.role) && (
+            {canUser(sessionUser, PERMISSIONS.POST_PIN) && (
               <PinButton postId={post.id} isPinned={post.pinned || false} />
             )}
           </div>

@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { useSession } from "next-auth/react";
 import FileIcon from "./FileIcon";
-import { isAdminRole } from "@/lib/roles";
+import { can } from "@/lib/authz-client";
+import { PERMISSIONS } from "@/lib/permissions";
 import { Download, Trash2, FileText } from "lucide-react";
 
 export interface PostAttachmentItem {
@@ -84,8 +85,10 @@ export default function PostAttachments({
   type UserLike = { id?: string | number; role?: string };
   const user = (session?.user as UserLike) ?? null;
   const isAuthor = !!user?.id && String(user.id) === String(authorId);
-  const isAdmin = isAdminRole(user?.role);
-  const canDelete = !!(session && (isAuthor || isAdmin));
+  // 作者删除自己的附件用 attachment.delete.own，其他人需要 attachment.delete.any
+  const canDelete = isAuthor
+    ? can(session, PERMISSIONS.ATTACHMENT_DELETE_OWN)
+    : can(session, PERMISSIONS.ATTACHMENT_DELETE_ANY);
 
   return (
     <div

@@ -25,7 +25,8 @@ import { markdownHeadingsToCatalogItems } from "@/lib/catalog";
 import { extractRichTextHeadings, getRichTextPlainText, parseRichTextDocument } from "@/lib/rich-text/content";
 import PostEditHistory from "@/components/PostEditHistory";
 import AdminBadge from "@/components/AdminBadge";
-import { isAdminRole } from "@/lib/roles";
+import { canUser } from "@/lib/authz-client";
+import { PERMISSIONS } from "@/lib/permissions";
 import type { PostStyleConfig } from "@/types/post-style";
 import type { JSONContent } from "@tiptap/core";
 
@@ -141,7 +142,7 @@ export default async function PostDetailPage({
 }) {
   const { id } = await params;
   const session = (await getServerSession(authOptions)) as {
-    user?: { id?: string; role?: string };
+    user?: { id?: string; role?: string; permissions?: string[] };
   } | null;
   const postId = id;
   const post = await getPostByIdCached(postId);
@@ -167,9 +168,13 @@ export default async function PostDetailPage({
   };
 
   const isVideoPost = post.postType === "VIDEO";
+  // 作者需要 post.edit.own，其他人需要 post.edit.any。
+  // 这里只决定是否渲染编辑入口；真正的授权在 /api/post 再判一次。
   const canEditPost = Boolean(
     session?.user?.id
-      && (session.user.id === post.author.id || isAdminRole(session.user.role)),
+      && (session.user.id === post.author.id
+        ? canUser(session.user, PERMISSIONS.POST_EDIT_OWN)
+        : canUser(session.user, PERMISSIONS.POST_EDIT_ANY)),
   );
   const editablePost = {
     id: post.id,
@@ -378,8 +383,8 @@ export default async function PostDetailPage({
                       content={descriptionText}
                       createdAt={post.createdAt}
                     />
-                    {/* 置顶按钮 - 仅管理员可见 */}
-                    {isAdminRole(session?.user?.role) && (
+                    {/* 置顶按钮 - 需要 post.pin 权限 */}
+                    {canUser(session?.user, PERMISSIONS.POST_PIN) && (
                       <PinButton postId={post.id} isPinned={post.pinned || false} />
                     )}
                   </div>

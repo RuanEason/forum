@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { v4 as uuidv4 } from "uuid";
 import { uploadToCOS } from "@/lib/cos";
 import { prisma } from "@/lib/prisma";
-import { requireSessionUser } from "@/app/api/app/_shared/auth";
+import { requirePostingSessionUser } from "@/app/api/app/_shared/auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { enqueueMediaCleanupTask } from "@/lib/media-cleanup";
 
 // Legacy proxy upload retained for older clients. New editor clients use STS + COS multipart upload.
@@ -23,7 +24,7 @@ const BLOCKED_MIME_TYPES = [
 ];
 
 export async function POST(request: Request) {
-  const auth = await requireSessionUser();
+  const auth = await requirePostingSessionUser(PERMISSIONS.UPLOAD_CREATE);
   if (!auth.ok) {
     return auth.response;
   }

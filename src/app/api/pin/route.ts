@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { isAdminRole, requireAdminUser } from "@/lib/server-auth";
+import { requirePermission } from "@/lib/server-auth";
+import { PERMISSIONS } from "@/lib/permissions";
 
 /**
  * POST /api/pin
@@ -10,46 +11,50 @@ import { isAdminRole, requireAdminUser } from "@/lib/server-auth";
  * - postId: string - 帖子 ID
  * - pinned: boolean - 是否置顶
  *
- * 权限: 仅管理员可操作
+ * 权限: 需要 post.pin 权限。
  */
 export async function POST(request: Request) {
   try {
-    const auth = await requireAdminUser();
+    const auth = await requirePermission(PERMISSIONS.POST_PIN);
     if (!auth.ok) {
       return auth.response;
-    }
-    if (!auth.ok) {
-      return NextResponse.json(
-        { error: "请先登录" },
-        { status: 401 }
-      );
-    }
-
-    // 检查是否为管理员
-    if (!isAdminRole(auth.user.role)) {
-      return NextResponse.json(
-        { error: "无权执行此操作，仅管理员可置顶帖子" },
-        { status: 403 }
-      );
     }
 
     const body = await request.json();
     const { postId, pinned } = body;
 
-    if (!postId) {
+    if (!postId || typeof postId !== "string") {
+      return NextResponse.json({ error: "缺少帖子 ID" }, { status: 400 });
+    }
+
+    if (typeof pinned !== "boolean") {
       return NextResponse.json(
-        { error: "缺少帖子 ID" },
-        { status: 400 }
+        { error: "pinned 必须是布尔值" },
+        { status: 400 },
       );
     }
 
-    // 更新帖子置顶状态
+    // 已删除的帖子不允许再置顶
+    const existing = await prisma.post.findUnique({
+      where: { id: postId },
+      select: { id: true, deletedAt: true },
+    });
+
+    if (!existing) {
+      return NextResponse.json({ error: "帖子不存在" }, { status: 404 });
+    }
+
+    if (existing.deletedAt) {
+      return NextResponse.json({ error: "已删除的帖子无法置顶" }, { status: 400 });
+    }
+
     const post = await prisma.post.update({
       where: { id: postId },
       data: {
-        pinned: pinned,
+        pinned,
         pinnedAt: pinned ? new Date() : null,
       },
+      select: { id: true, pinned: true, pinnedAt: true },
     });
 
     return NextResponse.json({
@@ -62,9 +67,6 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     console.error("置顶帖子失败:", error);
-    return NextResponse.json(
-      { error: "置顶帖子失败" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "置顶帖子失败" }, { status: 500 });
   }
 }

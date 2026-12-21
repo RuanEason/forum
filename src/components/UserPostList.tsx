@@ -16,7 +16,8 @@ import { useToast } from "@/components/ui/Toast";
 import type { Components } from "react-markdown";
 import { CUSTOM_EMOJI_RENDER_SIZE, isCustomEmojiUrl } from "@/lib/emoji";
 import { isInternalUserLink } from "@/lib/markdown";
-import { isAdminRole } from "@/lib/roles";
+import { can } from "@/lib/authz-client";
+import { PERMISSIONS } from "@/lib/permissions";
 import { Eye, Lock } from "lucide-react";
 import { usePageLoadProgress } from "@/components/PageLoadProgressProvider";
 
@@ -219,8 +220,12 @@ export default function UserPostList({
                     <PostListMoreMenu
                       postId={post.id}
                       pinned={post.pinned || false}
-                      canDelete={activeUserId === post.author.id}
-                      canPin={isAdminRole(session?.user?.role)}
+                      canDelete={
+                        activeUserId === post.author.id
+                          ? can(session, PERMISSIONS.POST_DELETE_OWN)
+                          : can(session, PERMISSIONS.POST_DELETE_ANY)
+                      }
+                      canPin={can(session, PERMISSIONS.POST_PIN)}
                       onDelete={handleDeletePost}
                       onPinnedChange={handlePinnedChange}
                     />

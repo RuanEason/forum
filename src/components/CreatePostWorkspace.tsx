@@ -15,7 +15,8 @@ import { DraftsPanel } from "@/app/post/drafts/page";
 import { usePageLoadProgress } from "@/components/PageLoadProgressProvider";
 import { useToast } from "@/components/ui/Toast";
 import { startAttachmentUpload, type AttachmentUploadTask } from "@/lib/client-attachment-upload";
-import { isAdminRole } from "@/lib/roles";
+import { can } from "@/lib/authz-client";
+import { PERMISSIONS } from "@/lib/permissions";
 import {
   createEmptyRichTextDocument,
   getRichTextPlainText,
@@ -264,7 +265,8 @@ function CreatePostPageContent({
   videoUploadEnabled?: boolean;
 }) {
   const { data: session, status } = useSession();
-  const isAdmin = isAdminRole(session?.user?.role);
+  // 只有持有 post.announcement 的人能设置公告
+  const canAnnounce = can(session, PERMISSIONS.POST_ANNOUNCEMENT);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -591,7 +593,7 @@ function CreatePostPageContent({
           contentJson: parseRichTextDocument(content) ?? createEmptyRichTextDocument(),
           contentFormat: "RICH_TEXT" as const,
           visibility,
-          ...(isAdmin ? { isAnnouncement } : {}),
+          ...(canAnnounce ? { isAnnouncement } : {}),
           topicId: selectedTopicId,
           persistMode,
         };
@@ -615,7 +617,7 @@ function CreatePostPageContent({
     content,
     draftId,
     enableTitle,
-    isAdmin,
+    canAnnounce,
     isAnnouncement,
     postMode,
     selectedTopicId,
@@ -752,7 +754,7 @@ function CreatePostPageContent({
             contentJson: parseRichTextDocument(content) ?? createEmptyRichTextDocument(),
             contentFormat: "RICH_TEXT" as const,
             visibility,
-            ...(isAdmin ? { isAnnouncement } : {}),
+            ...(canAnnounce ? { isAnnouncement } : {}),
             topicId: selectedTopicId,
             ...persistPatch,
             assets: buildDraftAssets(),
@@ -779,7 +781,7 @@ function CreatePostPageContent({
     content,
     enableTitle,
     ensureDraftId,
-    isAdmin,
+    canAnnounce,
     isAnnouncement,
     postMode,
     selectedTopicId,
@@ -807,12 +809,12 @@ function CreatePostPageContent({
       || (enableTitle && title.trim())
       || selectedImages.length > 0
       || selectedAttachments.length > 0
-      || (isAdmin && isAnnouncement),
+      || (canAnnounce && isAnnouncement),
     );
   }, [
     content,
     enableTitle,
-    isAdmin,
+    canAnnounce,
     isAnnouncement,
     postMode,
     selectedAttachments.length,
@@ -1667,7 +1669,7 @@ function CreatePostPageContent({
           images: selectedImages,
           attachments: selectedAttachments,
           visibility,
-          ...(isAdmin ? { isAnnouncement } : {}),
+          ...(canAnnounce ? { isAnnouncement } : {}),
           topicId: selectedTopicId,
         }),
       });
@@ -2181,7 +2183,7 @@ function CreatePostPageContent({
                     </select>
                   </div>
 
-                  {isAdmin && (
+                  {canAnnounce && (
                     <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
                       <label className="flex cursor-pointer items-center gap-3">
                         <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center text-slate-500">

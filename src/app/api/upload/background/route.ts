@@ -5,7 +5,8 @@ import { uploadToCOS } from "@/lib/cos";
 import path from "path";
 import fs from "fs/promises";
 import os from "os";
-import { requireActiveUser } from "@/lib/server-auth";
+import { requirePostingPermission } from "@/lib/server-auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { enqueueMediaCleanupTask } from "@/lib/media-cleanup";
 
 const MAX_VIDEO_SIZE = 100 * 1024 * 1024;
@@ -131,7 +132,7 @@ async function processVideo(file: File, filename: string, ownerId: string): Prom
 }
 
 export async function POST(request: Request) {
-  const auth = await requireActiveUser();
+  const auth = await requirePostingPermission(PERMISSIONS.UPLOAD_CREATE);
 
   if (!auth.ok) {
     return auth.response;

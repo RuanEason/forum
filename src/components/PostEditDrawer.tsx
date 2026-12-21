@@ -28,7 +28,8 @@ import {
   serializeRichTextDocument,
 } from "@/lib/rich-text/content";
 import type { PostStyleConfig } from "@/types/post-style";
-import { isAdminRole } from "@/lib/roles";
+import { can } from "@/lib/authz-client";
+import { PERMISSIONS } from "@/lib/permissions";
 
 type PostType = "TEXT" | "VIDEO";
 type PostVisibility = "PUBLIC" | "UNLISTED";
@@ -138,7 +139,8 @@ export default function PostEditDrawer({ post, open, onOpenChange }: PostEditDra
   const cancelRequestedRef = useRef(false);
 
   const isTextPost = post.postType === "TEXT";
-  const isAdmin = isAdminRole(session?.user?.role);
+  // 只有持有 post.announcement 的人能设置公告
+  const canAnnounce = can(session, PERMISSIONS.POST_ANNOUNCEMENT);
   const [editorMode, setEditorMode] = useState<EditorMode>("edit");
   const [title, setTitle] = useState(post.title ?? "");
   const [content, setContent] = useState(() => getEditableContent(post));
@@ -511,7 +513,7 @@ export default function PostEditDrawer({ post, open, onOpenChange }: PostEditDra
           contentJson: isTextPost ? (contentDocument ?? createEmptyRichTextDocument()) : null,
           contentFormat: isTextPost ? "RICH_TEXT" : "PLAIN_TEXT",
           visibility,
-          ...(isAdmin && isTextPost ? { isAnnouncement } : {}),
+          ...(canAnnounce && isTextPost ? { isAnnouncement } : {}),
           images: isTextPost ? selectedImages : [],
           attachments: selectedAttachments.map((attachment) => ({
             id: attachment.id ?? null,
@@ -747,7 +749,7 @@ export default function PostEditDrawer({ post, open, onOpenChange }: PostEditDra
                 </div>
               </section>
 
-              {isTextPost && isAdmin && (
+              {isTextPost && canAnnounce && (
                 <section className="space-y-3 border-t border-slate-200 pt-6">
                   <label className="flex cursor-pointer items-center gap-3">
                     <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center text-slate-500">

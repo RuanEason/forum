@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { restorePost } from "@/lib/media-cleanup";
 import { prisma } from "@/lib/prisma";
-import { isAdminRole, requireActiveUser } from "@/lib/server-auth";
+import { requireActiveUser } from "@/lib/server-auth";
+import { canRestorePost } from "@/lib/content-authz";
 
 export async function POST(request: Request) {
   try {
@@ -23,7 +24,7 @@ export async function POST(request: Request) {
     if (!post) {
       return NextResponse.json({ error: "Post not found" }, { status: 404 });
     }
-    if (post.authorId !== auth.user.id && !isAdminRole(auth.user.role)) {
+    if (!canRestorePost(auth.user, post)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
 import { getUserLevel, rewardDailyLoginExperience } from "@/lib/experience";
 import { findGitHubLinkedLoginUser } from "@/lib/github-auth";
+import { isUserBanned } from "@/lib/ban";
 import type { GitHubIdentity } from "@/lib/github";
 import {
   loadRbacForUser,
@@ -103,7 +104,8 @@ export const authOptions: any = {
           return null;
         }
 
-        if (user.banned || user.deletionRequestedAt) {
+        // 限时封禁到期后应能重新登录，因此按「有效封禁」判断而不是裸 `banned`。
+        if (isUserBanned(user) || user.deletionRequestedAt) {
           // Use generic error message to avoid revealing user existence
           throw new Error("Invalid credentials");
         }
@@ -130,7 +132,7 @@ export const authOptions: any = {
           email: user.email ?? null,
           name: user.name,
           role: user.role,
-          banned: user.banned,
+          banned: isUserBanned(user),
           sessionVersion: user.sessionVersion,
           avatar: user.avatar,
           postViewMode: user.postViewMode,
@@ -173,7 +175,7 @@ export const authOptions: any = {
           email: user.email ?? null,
           name: user.name,
           role: user.role,
-          banned: user.banned,
+          banned: isUserBanned(user),
           sessionVersion: user.sessionVersion,
           avatar: user.avatar,
           postViewMode: user.postViewMode,
@@ -228,6 +230,7 @@ export const authOptions: any = {
             name: true,
             role: true,
             banned: true,
+            bannedUntil: true,
             sessionVersion: true,
             deletionRequestedAt: true,
             deletionScheduledAt: true,
@@ -255,7 +258,7 @@ export const authOptions: any = {
           token.email = existingUser.email ?? undefined;
           token.name = existingUser.name ?? undefined;
           token.role = existingUser.role;
-          token.banned = existingUser.banned;
+          token.banned = isUserBanned(existingUser);
           token.avatar = existingUser.avatar;
           token.postViewMode = existingUser.postViewMode;
           token.showUserData = existingUser.showUserData;

@@ -1,17 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { buildPublishPayload } from "@/lib/draft";
 import { rewardActionExperience } from "@/lib/experience";
-import { requireSessionUser } from "@/app/api/app/_shared/auth";
+import { requirePostingSessionUser } from "@/app/api/app/_shared/auth";
+import { PERMISSIONS } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/generated";
-import { isAdminRole } from "@/lib/server-auth";
+import { canSetAnnouncement } from "@/lib/content-authz";
 
 export async function POST(
   _request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = await requireSessionUser();
+    const auth = await requirePostingSessionUser(PERMISSIONS.POST_CREATE);
     if (!auth.ok) {
       return auth.response;
     }
@@ -24,7 +25,7 @@ export async function POST(
 
     const payload = await buildPublishPayload(user.id, id);
 
-    if (payload.isAnnouncement && !isAdminRole(user.role)) {
+    if (payload.isAnnouncement && !canSetAnnouncement(user)) {
       return NextResponse.json(
         { error: "Only administrators can manage forum announcements" },
         { status: 403 },
